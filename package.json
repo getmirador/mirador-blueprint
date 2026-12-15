@@ -6,10 +6,19 @@
   "scripts": {
     "build": "bun scripts/build-view.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun test tests"
+    "test": "bun test ./tests",
+    "test:ui": "bun run build && bun test ./ui --timeout 60000 && BLUEPRINT_UI_BROWSER=webkit bun test ./ui --timeout 60000",
+    "harness": "bun run build && bun harness/server.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "playwright": "1.66.0",
     "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

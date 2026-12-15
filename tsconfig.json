@@ -3,6 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "jsx": "react-jsx",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": ["bun"],
     "strict": true,
@@ -12,5 +13,5 @@
     "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["host.ts", "core/**/*.ts", "mirador/**/*.ts", "view/**/*.ts", "view/**/*.tsx", "scripts/**/*.ts", "tests/**/*.ts"]
+  "include": ["host.ts", "core/**/*.ts", "mirador/**/*.ts", "view/**/*.ts", "view/**/*.tsx", "scripts/**/*.ts", "tests/**/*.ts", "harness/**/*.ts", "ui/**/*.ts"]
 }

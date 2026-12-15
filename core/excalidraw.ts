@@ -1,5 +1,5 @@
 import { canonicalBoard, checkReferences, isObject, nodeFieldsOf, readEdge, readNode, type Raw } from "./document.ts";
-import { centerOf, containsPoint, isHorizontal, nodesById, paintOrder, sideFacing, sideMidpoint, type Rect, type Side } from "./geometry.ts";
+import { centerOf, containsPoint, edgePath, labelAnchor, nodesById, paintOrder, type Rect } from "./geometry.ts";
 import { slugify, uniqueId } from "./ids.ts";
 import {
   DEFAULT_GRID_SIZE,
@@ -39,9 +39,6 @@ const EDGE_LABEL_FONT_SIZE = 14;
 const STROKE_WIDTH = 2;
 const BINDING_GAP = 4;
 const SNAP_MARGIN = 24;
-const LOOP_REACH = 40;
-/** How far a curved edge's middle leaves the straight line, as a share of its length. */
-const CURVE_BULGE = 0.15;
 
 type Element = Raw & { id: string; type: string };
 
@@ -159,37 +156,6 @@ function importedArrowhead(value: unknown): Arrowhead {
   return "arrow";
 }
 
-/** The points an edge passes through, ends included, as a drawing shows it. */
-function edgePath(edge: BoardEdge, from: Rect, to: Rect): Point[] {
-  const bends = edge.waypoints ?? [];
-  if (edge.from.nodeId === edge.to.nodeId && bends.length === 0) {
-    const start = sideMidpoint(from, "right");
-    const end = sideMidpoint(from, "top");
-    return [start, { x: start.x + LOOP_REACH, y: start.y }, { x: start.x + LOOP_REACH, y: end.y - LOOP_REACH }, { x: end.x, y: end.y - LOOP_REACH }, end];
-  }
-  const startSide: Side = edge.from.port ?? sideFacing(from, bends[0] ?? centerOf(to));
-  const endSide: Side = edge.to.port ?? sideFacing(to, bends.at(-1) ?? centerOf(from));
-  const start = sideMidpoint(from, startSide);
-  const end = sideMidpoint(to, endSide);
-  if (bends.length > 0) return [start, ...bends, end];
-  if (edge.routing === "curved") {
-    const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-    return [start, { x: middle.x - (end.y - start.y) * CURVE_BULGE, y: middle.y + (end.x - start.x) * CURVE_BULGE }, end];
-  }
-  if (edge.routing === "orthogonal" && start.x !== end.x && start.y !== end.y) {
-    if (isHorizontal(startSide) && isHorizontal(endSide)) {
-      const turn = (start.x + end.x) / 2;
-      return [start, { x: turn, y: start.y }, { x: turn, y: end.y }, end];
-    }
-    if (!isHorizontal(startSide) && !isHorizontal(endSide)) {
-      const turn = (start.y + end.y) / 2;
-      return [start, { x: start.x, y: turn }, { x: end.x, y: turn }, end];
-    }
-    return [start, isHorizontal(startSide) ? { x: end.x, y: start.y } : { x: start.x, y: end.y }, end];
-  }
-  return [start, end];
-}
-
 /** The board as an Excalidraw scene: containers as frames (inner ones as rectangles), arrows bound to what they join. */
 export function excalidrawScene(board: BoardDocument): Raw {
   const nodes = nodesById(board);
@@ -264,7 +230,7 @@ export function excalidrawScene(board: BoardDocument): Raw {
     elements.push(arrow);
     owners.push({ element: arrow, snapshot: { edge } });
     if (!edge.label) continue;
-    const middle = path.length % 2 === 1 ? path[(path.length - 1) / 2]! : { x: (path[path.length / 2 - 1]!.x + path[path.length / 2]!.x) / 2, y: (path[path.length / 2 - 1]!.y + path[path.length / 2]!.y) / 2 };
+    const middle = labelAnchor(path);
     const size = textSize(edge.label, EDGE_LABEL_FONT_SIZE);
     elements.push(textElement(labelId(edge.id), edge.label, { x: middle.x - size.width / 2, y: middle.y - size.height / 2, ...size }, { fontSize: EDGE_LABEL_FONT_SIZE, strokeColor: style.color ?? STROKE, containerId: edge.id }));
   }

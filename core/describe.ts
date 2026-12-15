@@ -41,7 +41,7 @@ function styleWords(style: BoardNode["style"]): string[] {
   ];
 }
 
-function nodeLine(node: BoardNode): string {
+export function nodeLine(node: BoardNode): string {
   const label = node.label === "" ? "(no label)" : quoted(node.label, 60);
   const location = node.kind === "file" ? ` ${node.filePath}${node.lineStart === undefined ? "" : `:${node.lineStart}${node.lineEnd !== undefined && node.lineEnd !== node.lineStart ? `-${node.lineEnd}` : ""}`}${node.symbol ? ` (${node.symbol})` : ""}` : "";
   const extras = [
@@ -54,7 +54,7 @@ function nodeLine(node: BoardNode): string {
 
 const endWords = ({ nodeId, port }: EdgeEnd) => (port ? `${nodeId}.${port}` : nodeId);
 
-function edgeLine(edge: BoardEdge): string {
+export function edgeLine(edge: BoardEdge): string {
   const details = [
     edge.routing,
     ...(edge.arrowStart !== "none" ? [`start ${edge.arrowStart}`] : []),
