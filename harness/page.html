@@ -42,6 +42,7 @@
 
   const stateListeners = new Set();
   const fileListeners = new Set();
+  const gitListeners = new Set();
   let lastState = null;
   const socket = new WebSocket(`ws://${location.host}/ws`);
   socket.onmessage = (event) => {
@@ -51,12 +52,13 @@
       stateListeners.forEach((listener) => listener(message.state));
     }
     if (message.type === "files") fileListeners.forEach((listener) => listener());
+    if (message.type === "git") gitListeners.forEach((listener) => listener());
   };
 
   window.mirador = Object.freeze({
     onState(listener) { stateListeners.add(listener); if (lastState) listener(lastState); return () => stateListeners.delete(listener); },
     onFiles(listener) { fileListeners.add(listener); return () => fileListeners.delete(listener); },
-    onGitChange() { return () => {}; },
+    onGitChange(listener) { gitListeners.add(listener); return () => gitListeners.delete(listener); },
     apply(operation) { void post("/apply", { operation }).catch(() => {}); },
     prompt: async (text) => { await post("/prompt", { text }); },
     storage,
@@ -69,9 +71,19 @@
     mediaUrl: async (path) => `/read?path=${encodeURIComponent(path)}`,
     listFiles: async () => (await fetch("/files")).json(),
     open: async (file) => { await post("/open", { file }); },
-    gitRefs: async () => null,
-    readFileAt: async () => null,
-    changedSince: async () => [],
+    gitRefs: async () => (await fetch("/git/refs")).json(),
+    async readFileAt(ref, path) {
+      const response = await fetch(`/git/file?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}`);
+      const refused = response.headers.get("x-read-error");
+      if (refused !== null) throw new Error(refused);
+      return response.headers.has("x-git-absent") ? null : response.blob();
+    },
+    async changedSince(ref) {
+      const response = await fetch(`/git/changed?ref=${encodeURIComponent(ref)}`);
+      const refused = response.headers.get("x-read-error");
+      if (refused !== null) throw new Error(refused);
+      return response.json();
+    },
     run(task) { void post("/run", { task }).catch(() => {}); },
     stopTask() { void post("/stop", {}); },
     select(selection) { void post("/select", { selection }); },

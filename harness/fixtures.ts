@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { commitAll, gitOrThrow } from "./git.ts";
 
 /** `src/app.ts`, which the architecture board's file card shows lines 3 to 7 of. */
 export const APP_TS = `import { createServer } from "node:http";
@@ -59,6 +60,56 @@ export const FIXTURE_FILES: Record<string, string> = {
   "README.md": "# Shop\n",
 };
 
+const boardFile = (board: object) => `${JSON.stringify(board, null, 2)}\n`;
+type FixtureBoard = typeof ARCHITECTURE_BOARD;
+type FixtureNode = FixtureBoard["nodes"][number];
+type FixtureEdge = FixtureBoard["edges"][number];
+
+const withNodes = (board: FixtureBoard, change: (nodes: FixtureNode[]) => FixtureNode[]): FixtureBoard => ({ ...board, nodes: change(board.nodes) });
+const withEdges = (board: FixtureBoard, change: (edges: FixtureEdge[]) => FixtureEdge[]): FixtureBoard => ({ ...board, edges: change(board.edges) });
+const relabelled = <T extends { id: string }>(id: string, fields: Partial<T>) => (item: T): T => (item.id === id ? { ...item, ...fields } : item);
+
+/**
+ * The architecture board as HEAD has it. The working tree's (ARCHITECTURE_BOARD) differs by +1 added (caption), ~3
+ * modified (orders-db's label, stripe moved, user-api's label) and −2 removed (queue and its edge api-queue).
+ */
+export const HEAD_ARCHITECTURE_BOARD: FixtureBoard = (() => {
+  const nodes = withNodes(ARCHITECTURE_BOARD, (all) => [
+    ...all
+      .filter(({ id }) => id !== "caption")
+      .map(relabelled<FixtureNode>("orders-db", { label: "Orders" }))
+      .map(relabelled<FixtureNode>("stripe", { x: 460 })),
+    { id: "queue", kind: "box", shape: "rect", x: 820, y: 420, width: 160, height: 80, label: "Order queue" } as FixtureNode,
+  ]);
+  return withEdges(nodes, (all) => [...all.map(relabelled<FixtureEdge>("user-api", { label: "HTTP" })), { id: "api-queue", from: "api", to: "queue", routing: "orthogonal", arrowStart: "none", arrowEnd: "arrow" } as FixtureEdge]);
+})();
+
+/** The board on main, HEAD's parent: HEAD's without the sticky note and its edge, so +3 added against the working tree. */
+export const MAIN_ARCHITECTURE_BOARD: FixtureBoard = withEdges(
+  withNodes(HEAD_ARCHITECTURE_BOARD, (all) => all.filter(({ id }) => id !== "note")),
+  (all) => all.filter(({ id }) => id !== "note-handler"),
+);
+
+/**
+ * The board tagged v1.0: three nodes and a legacy one. Against the working tree: +10 added, ~2 modified (api and
+ * orders-db weren't in the VPC yet), −2 removed (legacy and api-legacy), and another title.
+ */
+export const V1_ARCHITECTURE_BOARD = {
+  ...ARCHITECTURE_BOARD,
+  title: "Checkout v1",
+  nodes: [
+    ...ARCHITECTURE_BOARD.nodes.filter(({ id }) => id === "user" || id === "api" || id === "orders-db").map(({ parentId: _, ...node }) => node),
+    { id: "legacy", kind: "box", shape: "rect", x: 0, y: 320, width: 160, height: 80, label: "Legacy billing" },
+  ],
+  edges: [...ARCHITECTURE_BOARD.edges.filter(({ id }) => id === "user-api" || id === "api-db"), { id: "api-legacy", from: "api", to: "legacy", routing: "orthogonal", arrowStart: "none", arrowEnd: "arrow" }],
+};
+
+/** Files only the git fixture's working tree has: a board whose committed version doesn't parse, and a board git has never seen. */
+export const GIT_WORKING_FILES: Record<string, string> = {
+  "docs/broken.board.json": boardFile(smallBoard("Fixed")),
+  "docs/fresh.board.json": boardFile(smallBoard("Fresh")),
+};
+
 export interface FixtureWorkspace {
   folder: string;
   /** Writes the fixture's file as it was at the start. */
@@ -67,17 +118,38 @@ export interface FixtureWorkspace {
   remove(): void;
 }
 
-/** A fresh workspace folder with the fixture files. */
-export function makeFixtureWorkspace(): FixtureWorkspace {
+/**
+ * Makes the workspace a git repository with history behind the fixture's files: on main, a commit tagged v1.0, then
+ * one tagged v1.1; then HEAD, on the branch feature. The working tree then holds the fixture's files.
+ */
+function makeHistory(folder: string, write: (path: string, text: string) => void) {
+  gitOrThrow(folder, ["init", "--quiet", "--initial-branch=main"]);
+  write("docs/arch.board.json", boardFile(V1_ARCHITECTURE_BOARD));
+  commitAll(folder, "First board", "2026-01-05T10:00:00Z").tag("v1.0");
+  write("docs/arch.board.json", boardFile(MAIN_ARCHITECTURE_BOARD));
+  commitAll(folder, "Grow the board", "2026-02-05T10:00:00Z").tag("v1.1");
+  gitOrThrow(folder, ["checkout", "--quiet", "-b", "feature"]);
+  write("docs/arch.board.json", boardFile(HEAD_ARCHITECTURE_BOARD));
+  write("docs/broken.board.json", '{ "schemaVersion": 1, "nodes": [\n');
+  commitAll(folder, "Add a queue", "2026-03-05T10:00:00Z");
+}
+
+/** A fresh workspace folder with the fixture files; with `git`, a repository with history behind them. */
+export function makeFixtureWorkspace({ git = false } = {}): FixtureWorkspace {
   const folder = mkdtempSync(join(tmpdir(), "blueprint-ui-"));
   const write = (path: string, text: string) => {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
     writeFileSync(join(folder, path), text);
   };
-  for (const [path, text] of Object.entries(FIXTURE_FILES)) write(path, text);
+  const files = git ? { ...FIXTURE_FILES, ...GIT_WORKING_FILES } : FIXTURE_FILES;
+  if (git) {
+    for (const [path, text] of Object.entries(FIXTURE_FILES)) write(path, text);
+    makeHistory(folder, write);
+  }
+  for (const [path, text] of Object.entries(files)) write(path, text);
   return {
     folder,
-    restore: (path) => write(path, FIXTURE_FILES[path]!),
+    restore: (path) => write(path, files[path]!),
     write,
     remove: () => rmSync(folder, { recursive: true, force: true }),
   };

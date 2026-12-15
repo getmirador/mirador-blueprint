@@ -34,7 +34,7 @@ export interface EdgeViewProps {
 /** An edge's line and arrowheads, with a wide invisible stroke that takes the pointer. */
 function EdgeViewImpl({ edge, geometry, selected, decoration, ghost }: EdgeViewProps) {
   const width = edge.style?.strokeWidth ?? DEFAULT_EDGE_WIDTH;
-  const classes = ["bp-edge", `routing-${edge.routing}`, edge.style?.color ? "custom-color" : "", selected ? "selected" : "", decoration ? `deco-${decoration.tone}` : "", ghost ? "bp-ghost" : ""].filter(Boolean);
+  const classes = ["bp-edge", `routing-${edge.routing}`, edge.style?.color ? "custom-color" : "", selected ? "selected" : "", decoration ? `deco-${decoration.tone} tone-${decoration.tone}` : "", ghost ? "bp-ghost" : ""].filter(Boolean);
   return (
     <g
       className={classes.join(" ")}

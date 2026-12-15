@@ -5,6 +5,7 @@ import type { BoardDocument } from "../core/model.ts";
 import host from "../host.ts";
 import type { AppAuthor, AppChange, AppDocumentState, AppRecentFile, AppTask, AppTaskState } from "../mirador/api.ts";
 import { makeFixtureWorkspace } from "./fixtures.ts";
+import { changedSince, fileAt, gitRefsOf } from "./git.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const VIEW_JS = join(ROOT, "dist", "view.js");
@@ -30,6 +31,8 @@ export interface Harness {
   opens: string[];
   /** The paths the view read with mirador.readFile, as it gave them (relative to the board's folder). */
   reads: string[];
+  /** What the view read with mirador.readFileAt, oldest first. */
+  gitReads: { ref: string; path: string }[];
   /** The tasks the view ran, and how often it stopped one. */
   runs: string[];
   stops: number;
@@ -44,6 +47,8 @@ export interface Harness {
   undo(): void;
   /** Tells the views the workspace's files may have changed. */
   filesChanged(): void;
+  /** Tells the views HEAD or the tags may have moved, as Mirador does once a view asked for the refs. */
+  gitChanged(): void;
   /** Starts a task as the agent's app_run does. */
   startTask(name: string): void;
   /** Says the board's file is gone, as when it is deleted outside Mirador; null puts it back. */
@@ -101,11 +106,14 @@ export function startHarness(folder: string, port = 0): Harness {
   const opens: string[] = [];
   const runs: string[] = [];
   const reads: string[] = [];
+  const gitReads: { ref: string; path: string }[] = [];
   const storage = new Map<string, string>();
   let stops = 0;
   let documentCount = 0;
   let seq = 0;
   let filesChange = 0;
+  let gitChange = 0;
+  let gitAsked = false;
   let recentFiles: AppRecentFile[] = [];
   let runId = 0;
   let abort: AbortController | null = null;
@@ -127,7 +135,7 @@ export function startHarness(folder: string, port = 0): Harness {
     app: "blueprint",
     file: current.file,
     filesChange,
-    gitChange: 0,
+    gitChange,
     document: current.document,
     lastChange: current.history.at(-1) ?? null,
     problem: current.problem,
@@ -146,6 +154,12 @@ export function startHarness(folder: string, port = 0): Harness {
     filesChange++;
     broadcast({ type: "state", state: state() });
     broadcast({ type: "files" });
+  };
+  const gitChanged = () => {
+    if (!gitAsked) return;
+    gitChange++;
+    broadcast({ type: "state", state: state() });
+    broadcast({ type: "git" });
   };
 
   const insideWorkspace = (path: string) => {
@@ -241,6 +255,7 @@ export function startHarness(folder: string, port = 0): Harness {
   const reply = (body: unknown, status = 200) => Response.json(body, { status });
   // A refused read answers 200 with the reason in a header: a 4xx would log a console error the specs count as the view's.
   const refusedRead = (reason: string) => new Response(null, { headers: { "x-read-error": reason } });
+  const refusedGit = (error: unknown) => refusedRead(error instanceof Error ? error.message : String(error));
   const you: AppAuthor = { kind: "you" };
 
   const server = Bun.serve({
@@ -253,6 +268,28 @@ export function startHarness(folder: string, port = 0): Harness {
       if (pathname === "/") return new Response(page(), { headers: { "content-type": "text/html" } });
       if (pathname === "/view.js") return new Response(Bun.file(VIEW_JS), { headers: { "content-type": "text/javascript" } });
       if (pathname === "/files") return reply({ files: listFiles(folder), truncated: false });
+      if (pathname === "/git/refs") {
+        gitAsked = true;
+        return reply(gitRefsOf(folder));
+      }
+      if (pathname === "/git/file") {
+        const ref = url.searchParams.get("ref") ?? "";
+        const path = url.searchParams.get("path") ?? "";
+        gitReads.push({ ref, path });
+        try {
+          const bytes = fileAt(folder, ref, path);
+          return bytes === null ? new Response(null, { headers: { "x-git-absent": "1" } }) : new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]));
+        } catch (error) {
+          return refusedGit(error);
+        }
+      }
+      if (pathname === "/git/changed") {
+        try {
+          return reply(changedSince(folder, url.searchParams.get("ref") ?? ""));
+        } catch (error) {
+          return refusedGit(error);
+        }
+      }
       if (pathname === "/read") {
         const path = url.searchParams.get("path") ?? "";
         reads.push(path);
@@ -322,6 +359,7 @@ export function startHarness(folder: string, port = 0): Harness {
     opens,
     runs,
     reads,
+    gitReads,
     get stops() {
       return stops;
     },
@@ -339,6 +377,7 @@ export function startHarness(folder: string, port = 0): Harness {
       changed();
     },
     filesChanged,
+    gitChanged,
     startTask: (name) => startTask(name, { kind: "agent", conversationId: "conversation-1", turnSeq: 1 }),
     setFileProblem(problem) {
       current.fileProblem = problem ?? undefined;
@@ -357,7 +396,7 @@ export function startHarness(folder: string, port = 0): Harness {
 }
 
 if (import.meta.main) {
-  const fixtures = makeFixtureWorkspace();
+  const fixtures = makeFixtureWorkspace({ git: true });
   const harness = startHarness(fixtures.folder, Number(process.env.PORT ?? 47821));
   harness.load("docs/arch.board.json");
   console.log(`Blueprint harness on ${harness.origin} (add ?theme=dark), workspace ${fixtures.folder}`);

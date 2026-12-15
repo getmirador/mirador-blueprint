@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { diffCounts, hasChanges, type BoardDiff, type ChangeStatus } from "../core/diff.ts";
 import { BOX_SHAPES, type BoxShape } from "../core/model.ts";
 import { folderOf, isBoardFile, nameOf } from "../core/paths.ts";
-import type { AppRecentFile, AppTaskState } from "../mirador/api.ts";
+import type { AppRecentFile, AppTaskState, GitRefs } from "../mirador/api.ts";
 import type { Tool } from "./board/types.ts";
 import { useDismiss } from "./controls.tsx";
 import type { WorkspaceFiles } from "./fileContents.ts";
+import { isViewableRef, OFF, type DiffStatus } from "./gitDiff.ts";
 
 // --- Boards -------------------------------------------------------------------------------------------------------------
 
@@ -70,8 +72,18 @@ export function BoardsMenu({ current, recent, workspace, blocked, onOpen }: Boar
 
 // --- Ask the agent -------------------------------------------------------------------------------------------------------
 
-/** "Ask agent": a question about what is selected, sent to the conversation. */
-export function AskAgent({ selected, onAsk }: { selected: number; onAsk(question: string): void }) {
+export interface AskAgentProps {
+  /** How many things are selected, for the placeholder. */
+  selected?: number;
+  onAsk(question: string): void;
+  label?: string;
+  title?: string;
+  placeholder?: string;
+  primary?: boolean;
+}
+
+/** "Ask agent": a question about what is selected (or what the props name), sent to the conversation. */
+export function AskAgent({ selected = 0, onAsk, label = "Ask agent", title = "Ask the agent about the selection", placeholder, primary = true }: AskAgentProps) {
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState("");
   const anchor = useRef<HTMLDivElement>(null);
@@ -83,15 +95,15 @@ export function AskAgent({ selected, onAsk }: { selected: number; onAsk(question
   }, [open]);
   return (
     <div className="bp-popover-anchor" ref={anchor}>
-      <button type="button" className="bp-button primary" aria-expanded={open} title="Ask the agent about the selection" onClick={() => setOpen(!open)}>
-        Ask agent
+      <button type="button" className={`bp-button${primary ? " primary" : ""}`} aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
+        {label}
       </button>
       {open && (
         <div className="bp-popover right bp-ask" role="dialog" aria-label="Ask the agent">
           <input
             ref={input}
             aria-label="Question for the agent"
-            placeholder={selected > 0 ? `Ask about the ${selected} selected…` : "Ask about this board…"}
+            placeholder={placeholder ?? (selected > 0 ? `Ask about the ${selected} selected…` : "Ask about this board…")}
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={(event) => {
@@ -117,6 +129,192 @@ export function AskAgent({ selected, onAsk }: { selected: number; onAsk(question
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+// --- Comparing with a git ref ---------------------------------------------------------------------------------------------
+
+const shortSha = (commit: string) => commit.slice(0, 7);
+
+export interface ComparePickerProps {
+  refs: GitRefs;
+  chosen: string;
+  onChoose(ref: string): void;
+}
+
+/** "Compare": off, HEAD, main, the tags newest first, or any ref typed in. */
+export function ComparePicker({ refs, chosen, onChoose }: ComparePickerProps) {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const anchor = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(anchor, open, close);
+  const pick = (ref: string) => {
+    setOpen(false);
+    setTyped("");
+    onChoose(ref);
+  };
+  const wanted = typed.trim();
+  const typedProblem = wanted !== "" && !isViewableRef(wanted) ? "A ref has no spaces or colons, and doesn't start with “-”." : null;
+  const quick: { ref: string; label: string; detail?: string }[] = [
+    { ref: OFF, label: "Off" },
+    { ref: "HEAD", label: "HEAD", detail: refs.head ? shortSha(refs.head) : undefined },
+    ...(refs.tags.some(({ name }) => name === "main") ? [] : [{ ref: "main", label: "main", detail: "branch" }]),
+    ...refs.tags.map((tag) => ({ ref: tag.name, label: tag.name, detail: `tag · ${shortSha(tag.commit)}` })),
+  ];
+  const typedBefore = quick.some(({ ref }) => ref === chosen) ? [] : [{ ref: chosen, label: chosen, detail: "typed" }];
+  const item = ({ ref, label, detail }: { ref: string; label: string; detail?: string }) => (
+    <button key={ref} type="button" className={`bp-menu-item${ref === chosen ? " active" : ""}`} data-ref={ref} aria-pressed={ref === chosen} onClick={() => pick(ref)}>
+      <span>{label}</span>
+      {detail && <span className="path">{detail}</span>}
+      {ref === chosen && <span className="mark">✓</span>}
+    </button>
+  );
+  return (
+    <div className="bp-popover-anchor" ref={anchor}>
+      <button
+        type="button"
+        className={`bp-button${chosen === OFF ? "" : " on"}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="Mark what changed on the board since a commit, branch or tag"
+        onClick={() => setOpen(!open)}
+      >
+        {chosen === OFF ? "Compare ▾" : `Compare: ${chosen} ▾`}
+      </button>
+      {open && (
+        <div className="bp-popover bp-compare" role="dialog" aria-label="Compare with">
+          <h3>Compare with</h3>
+          {[...quick, ...typedBefore].map(item)}
+          <form
+            className="bp-compare-ref"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (wanted !== "" && typedProblem === null) pick(wanted);
+            }}
+          >
+            <input autoFocus aria-label="Branch, tag or commit" placeholder="Another ref, e.g. HEAD~1" value={typed} onChange={(event) => setTyped(event.target.value)} />
+            <button type="submit" className="bp-button" disabled={wanted === "" || typedProblem !== null}>
+              Compare
+            </button>
+          </form>
+          {typedProblem && <p className="bp-note">{typedProblem}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STATUS_MARKS: Record<ChangeStatus, string> = { added: "+", modified: "~", removed: "−" };
+
+/** The changes in a list; picking one that is on the board selects it. */
+function ChangesList({ diff, onSelect }: { diff: BoardDiff; onSelect(id: string): void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(anchor, open, close);
+  return (
+    <div className="bp-popover-anchor" ref={anchor}>
+      <button type="button" className="bp-button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Changes ▾
+      </button>
+      {open && (
+        <div className="bp-popover right bp-changes" role="menu" aria-label="Changes">
+          {diff.changes.map((change) => (
+            <button
+              key={`${change.target}:${change.id}`}
+              type="button"
+              role="menuitem"
+              className={`bp-menu-item status-${change.status}`}
+              data-change-id={change.id}
+              disabled={change.status === "removed"}
+              title={change.status === "removed" ? "Removed: it isn't on the board to select" : `Select it: ${change.summary}`}
+              onClick={() => {
+                setOpen(false);
+                onSelect(change.id);
+              }}
+            >
+              <span className="bp-change-mark" aria-hidden="true">
+                {STATUS_MARKS[change.status]}
+              </span>
+              <span className="name">{change.name}</span>
+              <span className="path">{change.status === "modified" ? change.summary : `${change.summary} ${change.target}`}</span>
+            </button>
+          ))}
+          {diff.meta.length > 0 && <p className="bp-note">Board: {diff.meta.join(", ")}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "+2 added, ~1 modified, −1 removed", each in its tone; "No changes vs HEAD"; "New board (not at HEAD)". */
+function DiffSummary({ diff, refName }: { diff: BoardDiff; refName: string }) {
+  if (diff.isNewFile) return <span className="bp-diff-summary new">New board (not at {refName})</span>;
+  if (!hasChanges(diff)) return <span className="bp-diff-summary none">No changes vs {refName}</span>;
+  const counts = diffCounts(diff);
+  const parts = [
+    ...(["added", "modified", "removed"] as const)
+      .filter((status) => counts[status] > 0)
+      .map((status) => (
+        <span key={status} className={`count ${status}`} data-count={status}>
+          {STATUS_MARKS[status]}
+          {counts[status]} {status}
+        </span>
+      )),
+    ...diff.meta.map((meta) => (
+      <span key={meta} className="meta">
+        {meta}
+      </span>
+    )),
+  ];
+  return (
+    <span className="bp-diff-summary" title={counts.layoutOnly > 0 ? `${counts.layoutOnly} of the modified only moved or were resized` : undefined}>
+      {parts.flatMap((part, index) => (index === 0 ? [part] : [", ", part]))}
+    </span>
+  );
+}
+
+export interface DiffBarProps {
+  refName: string;
+  commit: string | null;
+  status: DiffStatus;
+  showRemoved: boolean;
+  onShowRemoved(show: boolean): void;
+  onSelect(id: string): void;
+  onAsk(question: string): void;
+  onClose(): void;
+}
+
+/** The strip under the toolbar while the board is compared with a ref: what changed, and what to do about it. */
+export function DiffBar({ refName, commit, status, showRemoved, onShowRemoved, onSelect, onAsk, onClose }: DiffBarProps) {
+  const diff = status.state === "ready" ? status.diff : null;
+  const removed = diff ? diffCounts(diff).removed : 0;
+  return (
+    <div className="bp-diffbar" role="region" aria-label="Comparison" data-diff-state={status.state}>
+      <span className="bp-diff-ref">
+        vs <b>{refName}</b>
+        {commit && refName !== shortSha(commit) && <code>{shortSha(commit)}</code>}
+      </span>
+      {status.state === "loading" && <span className="bp-note">Reading the board at {refName}…</span>}
+      {status.state === "failed" && (
+        <span className="bp-diff-problem" role="status">
+          {status.message}
+        </span>
+      )}
+      {diff && <DiffSummary diff={diff} refName={refName} />}
+      <span className="bp-spacer" />
+      {diff && diff.changes.length > 0 && <ChangesList diff={diff} onSelect={onSelect} />}
+      {removed > 0 && (
+        <button type="button" className="bp-button" aria-pressed={showRemoved} title="Draw what was removed as faint ghosts" onClick={() => onShowRemoved(!showRemoved)}>
+          Show removed
+        </button>
+      )}
+      {diff && hasChanges(diff) && <AskAgent onAsk={onAsk} label="Ask about changes" title="Ask the agent about what changed since this ref" placeholder={`Ask about the changes since ${refName}…`} primary={false} />}
+      <button type="button" className="bp-button" aria-label="Close comparison" title="Stop comparing" onClick={onClose}>
+        ×
+      </button>
     </div>
   );
 }

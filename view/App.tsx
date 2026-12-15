@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_SIZES, type BoardDocument, type BoxShape, type Viewport } from "../core/model.ts";
+import { describeDiff, diffDecorations } from "../core/diff.ts";
 import { takenIds } from "../core/ids.ts";
 import { addNodeOperation } from "../core/interaction.ts";
 import { nameOf, workspacePathToRelative } from "../core/paths.ts";
@@ -7,11 +8,12 @@ import { selectionSummary } from "../core/selection.ts";
 import { parseViews, rememberView, viewOf } from "../core/viewport.ts";
 import type { AppDocumentState, MiradorBridge } from "../mirador/api.ts";
 import { BoardCanvas } from "./board/BoardCanvas.tsx";
-import type { BoardDecorations, FilePlacement, Tool } from "./board/types.ts";
+import type { FilePlacement, Tool } from "./board/types.ts";
 import { CommitInput } from "./controls.tsx";
 import { useFileContents, useWorkspaceFiles } from "./fileContents.ts";
+import { OFF, useGitDiff, type GitDiff } from "./gitDiff.ts";
 import { Inspector } from "./Inspector.tsx";
-import { AskAgent, BoardsMenu, FilePicker, ImportDialog, ProblemBanner, TaskBanner, Toolbar, TOOL_KEYS } from "./panels.tsx";
+import { AskAgent, BoardsMenu, ComparePicker, DiffBar, FilePicker, ImportDialog, ProblemBanner, TaskBanner, Toolbar, TOOL_KEYS } from "./panels.tsx";
 
 const VIEWS_KEY = "blueprint:views";
 const INSPECTOR_KEY = "blueprint:inspector";
@@ -45,11 +47,12 @@ const isExcalidraw = (text: string) => {
 export function App({ mirador }: { mirador: MiradorBridge<BoardDocument> }) {
   const [state, setState] = useState<State | null>(null);
   useEffect(() => mirador.onState(setState), [mirador]);
+  const gitDiff = useGitDiff(mirador, state?.file, state?.document);
   if (!state) return <div className="bp-empty">Opening the board…</div>;
-  return <BoardApp key={state.documentId} mirador={mirador} state={state} />;
+  return <BoardApp key={state.documentId} mirador={mirador} state={state} gitDiff={gitDiff} />;
 }
 
-function BoardApp({ mirador, state }: { mirador: MiradorBridge<BoardDocument>; state: State }) {
+function BoardApp({ mirador, state, gitDiff }: { mirador: MiradorBridge<BoardDocument>; state: State; gitDiff: GitDiff }) {
   const board = state.document;
   const readOnly = state.problem !== null || state.fileProblem !== undefined;
   const taskRunning = state.task?.state === "running";
@@ -109,10 +112,19 @@ function BoardApp({ mirador, state }: { mirador: MiradorBridge<BoardDocument>; s
     else if (lastChange.undone) setTouched((current) => (current?.seq === lastChange.seq ? null : current));
   }, [lastChange?.seq, lastChange?.undone]);
   const clearTouched = useCallback(() => setTouched((current) => (current === null ? current : null)), []);
-  const decorations = useMemo<BoardDecorations | undefined>(
-    () => (touched ? { items: new Map(touched.ids.map((id) => [id, { tone: "touched" as const, title: "Just changed by the agent" }])) } : undefined),
-    [touched],
-  );
+
+  // --- The comparison with a git ref -------------------------------------------------------------------------------------------
+
+  const diff = gitDiff.status.state === "ready" ? gitDiff.status.diff : null;
+  const comparing = gitDiff.available && gitDiff.chosen !== OFF;
+  const decorations = useMemo(() => diffDecorations(diff, touched, { ref: gitDiff.chosen, showRemoved: gitDiff.showRemoved }), [diff, touched, gitDiff.chosen, gitDiff.showRemoved]);
+  const askAboutDiff = (question: string) => {
+    if (!diff) return;
+    mirador.prompt(`${question}\n\n${describeDiff(diff, gitDiff.chosen, state.file)}`).then(
+      () => setNotice(null),
+      (error: Error) => showNotice(`The question wasn't sent: ${error.message}`),
+    );
+  };
 
   // --- The view of the board, kept per board in the app's storage (never in the board itself) -------------------------------------
 
@@ -202,6 +214,7 @@ function BoardApp({ mirador, state }: { mirador: MiradorBridge<BoardDocument>; s
           {state.file ?? ""}
         </span>
         <BoardsMenu current={state.file} recent={state.recentFiles ?? []} workspace={workspace} blocked={taskRunning ? "Boards can't be switched while a task runs." : null} onOpen={openBoard} />
+        {gitDiff.available && gitDiff.refs && <ComparePicker refs={gitDiff.refs} chosen={gitDiff.chosen} onChoose={gitDiff.choose} />}
         <span className="bp-spacer" />
         {notice && (
           <span className="bp-file" role="status">
@@ -232,6 +245,18 @@ function BoardApp({ mirador, state }: { mirador: MiradorBridge<BoardDocument>; s
           store(mirador.storage, INSPECTOR_KEY, open ? "open" : "closed");
         }}
       />
+      {comparing && (
+        <DiffBar
+          refName={gitDiff.chosen}
+          commit={gitDiff.commit}
+          status={gitDiff.status}
+          showRemoved={gitDiff.showRemoved}
+          onShowRemoved={gitDiff.setShowRemoved}
+          onSelect={(id) => setSelected([id])}
+          onAsk={askAboutDiff}
+          onClose={() => gitDiff.choose(OFF)}
+        />
+      )}
       <ProblemBanner problem={state.problem} fileProblem={state.fileProblem} />
       <TaskBanner task={state.task} onStop={() => mirador.stopTask()} />
       <div className="bp-main">

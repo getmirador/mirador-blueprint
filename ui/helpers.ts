@@ -23,9 +23,9 @@ export interface UiSession {
 
 export const BROWSER = process.env.BLUEPRINT_UI_BROWSER === "webkit" ? "webkit" : "chromium";
 
-/** A browser and a harness over a fresh copy of the fixture workspace; each spec file gets its own. */
-export async function startUiSession(): Promise<UiSession> {
-  const fixtures = makeFixtureWorkspace();
+/** A browser and a harness over a fresh copy of the fixture workspace (with `git`, a repository with history); each spec file gets its own. */
+export async function startUiSession({ git = false } = {}): Promise<UiSession> {
+  const fixtures = makeFixtureWorkspace({ git });
   const harness = startHarness(fixtures.folder);
   const browser = await (BROWSER === "webkit" ? webkit : chromium).launch();
   const pageErrors: string[] = [];
