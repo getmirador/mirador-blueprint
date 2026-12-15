@@ -1,0 +1,14 @@
+{
+  "name": "blueprint",
+  "title": "Blueprint",
+  "version": "0.1.0",
+  "api": 36,
+  "scope": "workspace",
+  "defaultWorkspaces": "chosen",
+  "icon": "icon.svg",
+  "guide": "guide.md",
+  "tagline": "A system design whiteboard you and the agent draw on together, saved as git-friendly .board.json files.",
+  "description": "Draw architecture and system design diagrams together with the agent on a shared vector whiteboard: services, databases, queues and decisions as shapes, containers for groups and swimlanes, sticky notes, cards for the repository's own files, and routed arrows between them. Boards are .board.json files that diff cleanly in git, every change the agent or you make can be undone, and boards export to and import from Excalidraw.",
+  "app": { "host": "host.ts", "view": "dist/view.js" },
+  "build": "bun install --frozen-lockfile && bun run build"
+}
