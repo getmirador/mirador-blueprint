@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style id="mirador-theme"></style>
+<script src="/theme.js"></script>
+<script>
+  /** `window.mirador` as Mirador's bridge makes it for a plugin's room tab: ?readOnly=1 is a member's or collaborator's view. */
+  const { readOnly } = __ROOM_CONFIG__;
+  let queue = Promise.resolve();
+  const post = (path, body) => {
+    const sent = queue.then(async () => {
+      const response = await fetch(path, { method: "POST", body: JSON.stringify(body) });
+      const json = await response.json();
+      if (json.error !== undefined) throw new Error(json.error);
+      return json;
+    });
+    queue = sent.catch(() => {});
+    return sent;
+  };
+
+  const stateListeners = new Set();
+  let latest;
+  const take = (state) => {
+    latest = { state };
+    stateListeners.forEach((listener) => listener(state));
+  };
+  const socket = new WebSocket(`ws://${location.host}/ws`);
+  socket.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === "room-state") take(message.state);
+  };
+  fetch("/room/state").then((response) => response.json()).then((state) => latest === undefined && take(state));
+
+  window.mirador = Object.freeze({
+    place: "room-tab",
+    readOnly,
+    onState(listener) {
+      stateListeners.add(listener);
+      if (latest !== undefined) listener(latest.state);
+      return () => stateListeners.delete(listener);
+    },
+    onItem() {
+      return () => {};
+    },
+    send: async (action) => (await post("/room/send", { action, readOnly })).reply,
+    prompt: () => Promise.reject(new Error("This view belongs to no single conversation, so it has no agent to send to.")),
+    startConversation: () => Promise.reject(new Error("Only a plugin's workspace tab starts conversations.")),
+    addToComposer: () => Promise.reject(new Error("Only a plugin's workspace tab adds to the composer.")),
+    openLink() {},
+    setFullscreen() {},
+    openRoomMessage: async (messageId) => {
+      await post("/room/open-message", { messageId: String(messageId) });
+    },
+  });
+</script>
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="/room-view.js"></script>
+</body>
+</html>

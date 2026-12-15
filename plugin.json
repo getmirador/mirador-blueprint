@@ -8,7 +8,9 @@
   "icon": "icon.svg",
   "guide": "guide.md",
   "tagline": "A system design whiteboard you and the agent draw on together, saved as git-friendly .board.json files.",
-  "description": "Draw architecture and system design diagrams together with the agent on a shared vector whiteboard: services, databases, queues and decisions as shapes, containers for groups and swimlanes, sticky notes, cards for the repository's own files, and routed arrows between them. Boards are .board.json files that diff cleanly in git, every change the agent or you make can be undone, and boards export to and import from Excalidraw.",
+  "description": "Draw architecture and system design diagrams together with the agent on a shared vector whiteboard: services, databases, queues and decisions as shapes, containers for groups and swimlanes, sticky notes, cards for the repository's own files, and routed arrows between them. Boards are .board.json files that diff cleanly in git, every change the agent or you make can be undone, and boards export to and import from Excalidraw. In a room, the Blueprint tab draws a board of the room's workspace for everyone: the owner and approvers edit it with undo and redo and tag the room's agents about what they selected, members follow along read-only, and agents' edits show as they land.",
   "app": { "host": "host.ts", "view": "dist/view.js" },
+  "canvas": { "host": "canvas-host.ts", "view": "dist/room-view.js" },
+  "postsInRooms": true,
   "build": "bun install --frozen-lockfile && bun run build"
 }

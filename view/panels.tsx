@@ -345,8 +345,10 @@ export interface ToolbarProps {
   layoutTarget: { id: string; label: string } | null;
   onLayout(direction: "right" | "down", parentId?: string): void;
   taskRunning: boolean;
-  onExport(): void;
-  onImport(): void;
+  /** Without it, as in a room tab, the toolbar has no Export to Excalidraw. */
+  onExport?(): void;
+  /** Without it, as in a room tab, the toolbar has no Import…. */
+  onImport?(): void;
   inspectorOpen: boolean;
   onInspector(open: boolean): void;
 }
@@ -402,13 +404,17 @@ export function Toolbar(props: ToolbarProps) {
               </div>
             )}
           </div>
-          <span className="sep" />
-          <button type="button" className="bp-button" disabled={props.taskRunning} title="Write the board as an .excalidraw file next to it" onClick={props.onExport}>
-            Export to Excalidraw
-          </button>
-          <button type="button" className="bp-button" title="Bring in an Excalidraw drawing" onClick={props.onImport}>
-            Import…
-          </button>
+          {(props.onExport || props.onImport) && <span className="sep" />}
+          {props.onExport && (
+            <button type="button" className="bp-button" disabled={props.taskRunning} title="Write the board as an .excalidraw file next to it" onClick={props.onExport}>
+              Export to Excalidraw
+            </button>
+          )}
+          {props.onImport && (
+            <button type="button" className="bp-button" title="Bring in an Excalidraw drawing" onClick={props.onImport}>
+              Import…
+            </button>
+          )}
         </>
       )}
       <span className="bp-spacer" />

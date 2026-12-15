@@ -10,6 +10,15 @@ export interface PageOptions {
   keepStoredView?: boolean;
 }
 
+export interface RoomPageOptions {
+  readOnly?: boolean;
+  theme?: "light" | "dark";
+  width?: number;
+  height?: number;
+  /** What to wait for instead of the board's first node, e.g. the empty room's text. */
+  waitFor?: string;
+}
+
 export interface UiSession {
   harness: Harness;
   fixtures: FixtureWorkspace;
@@ -18,6 +27,8 @@ export interface UiSession {
   pageErrors: string[];
   /** Opens the view on a board, put back as the fixture has it, with a fresh history. */
   openBoard(file?: string, options?: PageOptions): Promise<Page>;
+  /** Opens Blueprint's room tab on the harness's room, as its owner, or read-only as a member; waits for the board, or `waitFor`. */
+  openRoom(options?: RoomPageOptions): Promise<Page>;
   close(): Promise<void>;
 }
 
@@ -42,6 +53,14 @@ export async function startUiSession({ git = false } = {}): Promise<UiSession> {
       page.on("console", (message) => message.type() === "error" && pageErrors.push(message.text()));
       await page.goto(`${harness.origin}/?theme=${theme}${keepStoredView ? "" : "&fresh=1"}`);
       await page.locator(".bp-canvas svg [data-node-id]").first().waitFor({ state: "attached" });
+      return page;
+    },
+    async openRoom({ readOnly = false, theme = "light", width = 1280, height = 760, waitFor = ".bp-canvas svg [data-node-id]" }: RoomPageOptions = {}) {
+      const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
+      page.on("pageerror", (error) => pageErrors.push(error.message));
+      page.on("console", (message) => message.type() === "error" && pageErrors.push(message.text()));
+      await page.goto(`${harness.origin}/room?theme=${theme}${readOnly ? "&readOnly=1" : ""}`);
+      await page.locator(waitFor).first().waitFor({ state: "attached" });
       return page;
     },
     async close() {

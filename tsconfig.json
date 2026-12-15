@@ -13,5 +13,5 @@
     "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["host.ts", "core/**/*.ts", "mirador/**/*.ts", "view/**/*.ts", "view/**/*.tsx", "scripts/**/*.ts", "tests/**/*.ts", "harness/**/*.ts", "ui/**/*.ts"]
+  "include": ["host.ts", "canvas-host.ts", "room/**/*.ts", "core/**/*.ts", "mirador/**/*.ts", "view/**/*.ts", "view/**/*.tsx", "scripts/**/*.ts", "tests/**/*.ts", "harness/**/*.ts", "ui/**/*.ts"]
 }

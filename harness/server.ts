@@ -6,10 +6,12 @@ import host from "../host.ts";
 import type { AppAuthor, AppChange, AppDocumentState, AppRecentFile, AppTask, AppTaskState } from "../mirador/api.ts";
 import { makeFixtureWorkspace } from "./fixtures.ts";
 import { changedSince, fileAt, gitRefsOf } from "./git.ts";
+import { startRoomSimulation, type RoomSimulation } from "./room.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const VIEW_JS = join(ROOT, "dist", "view.js");
 const PAGE_HTML = join(import.meta.dir, "page.html");
+const THEME_JS = join(import.meta.dir, "theme.js");
 const WORKSPACE_ID = "ws-harness";
 
 export interface AppliedOperation {
@@ -55,6 +57,8 @@ export interface Harness {
   setFileProblem(problem: "gone" | null): void;
   /** Says the board's file stopped parsing after an edit made outside Mirador, keeping the last board it read; null clears it. */
   setProblem(problem: string | null): void;
+  /** Blueprint's room tab in a room on the same workspace, served at /room (?readOnly=1 for a member's view). */
+  room: RoomSimulation;
   stop(): void;
 }
 
@@ -150,6 +154,7 @@ export function startHarness(folder: string, port = 0): Harness {
     for (const socket of sockets) socket.send(text);
   };
   const changed = () => broadcast({ type: "state", state: state() });
+  const room = startRoomSimulation(folder, broadcast);
   const filesChanged = () => {
     filesChange++;
     broadcast({ type: "state", state: state() });
@@ -267,6 +272,8 @@ export function startHarness(folder: string, port = 0): Harness {
       if (pathname === "/ws") return server.upgrade(request) ? undefined : new Response("Expected a WebSocket", { status: 400 });
       if (pathname === "/") return new Response(page(), { headers: { "content-type": "text/html" } });
       if (pathname === "/view.js") return new Response(Bun.file(VIEW_JS), { headers: { "content-type": "text/javascript" } });
+      if (pathname === "/theme.js") return new Response(Bun.file(THEME_JS), { headers: { "content-type": "text/javascript" } });
+      if (pathname === "/room" || pathname.startsWith("/room/") || pathname === "/room-view.js") return (await room.handle(request, url)) ?? new Response("not found", { status: 404 });
       if (pathname === "/files") return reply({ files: listFiles(folder), truncated: false });
       if (pathname === "/git/refs") {
         gitAsked = true;
@@ -388,8 +395,10 @@ export function startHarness(folder: string, port = 0): Harness {
       current.problem = problem;
       changed();
     },
+    room: room.simulation,
     stop() {
       abort?.abort();
+      room.stop();
       server.stop(true);
     },
   };
@@ -399,7 +408,7 @@ if (import.meta.main) {
   const fixtures = makeFixtureWorkspace({ git: true });
   const harness = startHarness(fixtures.folder, Number(process.env.PORT ?? 47821));
   harness.load("docs/arch.board.json");
-  console.log(`Blueprint harness on ${harness.origin} (add ?theme=dark), workspace ${fixtures.folder}`);
+  console.log(`Blueprint harness on ${harness.origin} (add ?theme=dark), its room tab on ${harness.origin}/room (?readOnly=1), workspace ${fixtures.folder}`);
   process.on("SIGINT", () => {
     harness.stop();
     fixtures.remove();

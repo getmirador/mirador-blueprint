@@ -1,13 +1,13 @@
 /**
- * Copied from Mirador's shared/apps.ts and shared/canvas-document.ts, plugin API 36. Mirador doesn't publish these
- * types, so this holds the parts of them Blueprint uses: plugin.json, the host module's side, and `window.mirador` in
- * the view.
+ * Copied from Mirador's shared/apps.ts, shared/canvas-plugins.ts and shared/canvas-document.ts, plugin API 36. Mirador
+ * doesn't publish these types, so this holds the parts of them Blueprint uses: plugin.json, the app's and the canvas
+ * plugin's host modules, and `window.mirador` in the app's view and in the room tab.
  */
 
 export type PluginScope = "workspace" | "profile" | "both";
 export type WorkspacePluginDefault = "every" | "chosen";
 
-/** The parts of plugin.json an app plugin fills in. */
+/** The parts of plugin.json Blueprint fills in: an app, and a canvas plugin for its room tab. */
 export interface PluginManifest {
   name: string;
   title: string;
@@ -20,6 +20,14 @@ export interface PluginManifest {
     /** One ES module, relative to the plugin's folder, that draws the app in a canvas frame with `window.mirador`. */
     view: string;
   };
+  canvas?: {
+    /** The module, relative to the plugin's folder, whose default export is the CanvasHost. */
+    host: string;
+    /** One ES module, relative to the plugin's folder, that draws the plugin's tabs and items in a canvas frame. */
+    view: string;
+  };
+  /** API 28+: the plugin posts messages of its own in rooms where it is enabled; without it `postMessage` throws. */
+  postsInRooms?: boolean;
   build?: string;
   /** API 32+: a markdown file the agent reads on demand with plugin_guide. */
   guide?: string;
@@ -188,4 +196,130 @@ export interface MiradorBridge<Document = unknown> {
   stopTask(): void;
   /** Tells the agent what is selected, in the app's own words (null for nothing); `app_state` and `prompt` quote it. */
   select(selection: string | null): void;
+}
+
+// --- The canvas plugin: Blueprint's room tab --------------------------------------------------------------------------
+
+/** What the plugin keeps; values are JSON. */
+export interface CanvasPluginStorage {
+  get(key: string): unknown;
+  /** Undefined takes the key out. */
+  set(key: string, value: unknown): void;
+}
+
+export interface PluginWorkspace {
+  id: string;
+  name: string;
+  /** The workspace's folder, absolute, on the computer Mirador runs on. */
+  folder: string;
+}
+
+/** API 28+: a room where the plugin is enabled. */
+export interface PluginRoom {
+  id: string;
+  name: string;
+  /** The workspace the room's agents work in. */
+  workspace: PluginWorkspace;
+}
+
+/** API 28+: an agent in a room, one of the host's profiles or one a member brought. */
+export interface PluginRoomAgent {
+  /** Its id in the room: the profile's id for a host agent, or the brought agent's id. */
+  id: string;
+  /** How the room calls it: the profile's name, or "Name (Bringer)" for a brought agent. */
+  name: string;
+  /** The agent it runs, e.g. "claude" or "codex". */
+  agent: string;
+  brought: boolean;
+  /** Whether it can take tasks now: always for host agents; for brought ones, whether the bringer is connected. */
+  here: boolean;
+}
+
+/** API 28+: a message the plugin posts into a room, tagging any of its agents. */
+export interface RoomPluginPost {
+  text: string;
+  /** Ids of room agents to tag, from `agents()`. */
+  tags?: string[];
+}
+
+export interface PostedRoomMessage {
+  id: string;
+  roomId: string;
+  at: number;
+}
+
+export type PluginRoomAnswerEnd = "finished" | "stopped" | "failed" | "declined" | "away" | "refused" | "taken-out";
+
+/** API 28+: a room agent's answer, as it posts. */
+export interface PluginRoomAnswerEvent {
+  roomId: string;
+  /** The room message it answers, e.g. one `postMessage` returned. */
+  messageId: string;
+  /** The answer's own message id in the room. */
+  answerId: string;
+  agentId: string;
+  ended: PluginRoomAnswerEnd;
+  at: number;
+}
+
+/** API 28+: what a room tab and room background work reach. */
+export interface RoomTabContext {
+  room: PluginRoom;
+  /** What the plugin keeps for this room alone, across restarts. */
+  storage: CanvasPluginStorage;
+  /** What the plugin keeps across workspaces and rooms. */
+  sharedStorage: CanvasPluginStorage;
+  /** Mirador asks `state` again soon after (100 ms) and hands it to the tab wherever the room is open. */
+  changed(): void;
+  agents(): PluginRoomAgent[];
+  /** Throws unless plugin.json sets `postsInRooms`, the plugin is enabled in the room, and every tagged agent is in it. */
+  postMessage(post: RoomPluginPost): PostedRoomMessage;
+}
+
+/**
+ * API 28+: the plugin's tab in each room where it is enabled. Its view gets `state` through `mirador.onState`;
+ * `mirador.send` reaches `action`, which Mirador lets only the room's owner and approvers call.
+ */
+export interface RoomTab<State = unknown> {
+  shows?(context: RoomTabContext): boolean | Promise<boolean>;
+  state(context: RoomTabContext): State | Promise<State>;
+  action?(action: unknown, context: RoomTabContext): unknown;
+}
+
+/** API 11+ (rooms 28+): what the plugin's background work reaches. */
+export interface PluginBackgroundContext {
+  rooms(): PluginRoom[];
+  inRoom(roomId: string): RoomTabContext;
+  storage: CanvasPluginStorage;
+}
+
+/** What a canvas plugin's host module exports: Blueprint has no canvas items or tools, only its room tab. */
+export interface CanvasHost {
+  items: Record<string, never>;
+  tools: Record<string, never>;
+  roomTab?: RoomTab;
+  /** A room agent's answer in a room where the plugin is enabled; never holds up the room. */
+  roomAnswer?(event: PluginRoomAnswerEvent, context: RoomTabContext): void | Promise<void>;
+  /** Once, as Mirador starts. */
+  background?(context: PluginBackgroundContext): void | Promise<void>;
+}
+
+/** Where a plugin's canvas view draws. */
+export type PluginViewPlace = "canvas" | "window" | "tab" | "room-tab";
+
+/** `window.mirador` in a plugin's canvas view, as the room tab has it. */
+export interface PluginViewBridge<State = unknown> {
+  place: PluginViewPlace;
+  /** In a room tab: true for members and collaborators, who can't send actions; false for the owner and approvers. */
+  readOnly?: boolean;
+  /** The tab's `roomTab.state`, at once when known and again on every change. */
+  onState(listener: (state: State) => void): () => void;
+  /** Reaches `roomTab.action`; resolves to its reply, or rejects with why there is none. */
+  send(action: unknown): Promise<unknown>;
+  /** Rejects in a room tab: a room has no single agent to send to. */
+  prompt(text: string): Promise<void>;
+  openLink(url: string): void;
+  setFullscreen(on: boolean): void;
+  /** API 28+, in a room tab: scrolls the room's timeline to the message and highlights it. */
+  openRoomMessage?(messageId: string): Promise<void>;
 }

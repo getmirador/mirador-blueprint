@@ -5,16 +5,34 @@ import { describeBoard } from "../core/describe.ts";
 import { emptyBoard } from "../core/model.ts";
 import { applyOperation, OPERATION_NAMES } from "../core/ops.ts";
 import type { PluginManifest } from "../mirador/api.ts";
+import { VIEWS } from "../scripts/build-view.ts";
 
 const root = join(import.meta.dir, "..");
 const manifest = (await Bun.file(join(root, "plugin.json")).json()) as PluginManifest;
 
-test("plugin.json describes an API 36 app plugin for chosen workspaces", () => {
-  expect(manifest).toMatchObject({ name: "blueprint", title: "Blueprint", api: 36, scope: "workspace", defaultWorkspaces: "chosen", icon: "icon.svg", guide: "guide.md", app: { host: "host.ts", view: "dist/view.js" }, build: "bun install --frozen-lockfile && bun run build" });
+test("plugin.json describes an API 36 app and canvas plugin for chosen workspaces, which posts in rooms", () => {
+  expect(manifest).toMatchObject({
+    name: "blueprint",
+    title: "Blueprint",
+    api: 36,
+    scope: "workspace",
+    defaultWorkspaces: "chosen",
+    icon: "icon.svg",
+    guide: "guide.md",
+    app: { host: "host.ts", view: "dist/view.js" },
+    canvas: { host: "canvas-host.ts", view: "dist/room-view.js" },
+    postsInRooms: true,
+    build: "bun install --frozen-lockfile && bun run build",
+  });
   expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
   expect(manifest.tagline!.length).toBeLessThanOrEqual(120);
   expect(manifest.description!.length).toBeGreaterThan(manifest.tagline!.length);
-  for (const file of [manifest.icon!, manifest.guide!, manifest.app.host]) expect(existsSync(join(root, file))).toBe(true);
+  for (const file of [manifest.icon!, manifest.guide!, manifest.app.host, manifest.canvas!.host]) expect(existsSync(join(root, file))).toBe(true);
+});
+
+test("the build writes the views plugin.json names, from entries that exist", () => {
+  expect(VIEWS.map(({ file }) => `dist/${file}`)).toEqual([manifest.app.view, manifest.canvas!.view]);
+  for (const { entry } of VIEWS) expect(existsSync(join(root, entry))).toBe(true);
 });
 
 test("the guide shows every operation and the export task", async () => {
