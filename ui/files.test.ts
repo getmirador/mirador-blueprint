@@ -65,6 +65,7 @@ describe(`file cards (${BROWSER})`, () => {
     await page.mouse.click(point.x, point.y);
     const picker = page.getByRole("dialog", { name: "Pick a file for the card" });
     await picker.getByRole("textbox", { name: "Search files" }).fill("util");
+    await picker.getByRole("option").first().waitFor();
     expect(await picker.getByRole("option").allTextContents()).toEqual(["util.tssrc"]);
     await picker.getByRole("option").click();
     await waitUntil(() => ui.harness.applied.length === start + 1, "the card is added");

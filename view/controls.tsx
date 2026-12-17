@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 
-/** Closes a popover when the user clicks outside it or presses Escape. */
-export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
+type DismissRef = RefObject<HTMLElement | null>;
+
+/** Closes a popover when the user clicks outside its ref(s) or presses Escape. */
+export function useDismiss(refs: DismissRef | readonly DismissRef[], open: boolean, close: () => void) {
+  const list = useRef<readonly DismissRef[]>([]);
+  list.current = Array.isArray(refs) ? refs : [refs];
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) close();
+      const target = event.target as Node | null;
+      if (target && list.current.some((ref) => ref.current?.contains(target))) return;
+      close();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -19,7 +26,73 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, cl
       window.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [ref, open, close]);
+  }, [open, close]);
+}
+
+export interface PopoverProps {
+  anchor: RefObject<HTMLElement | null>;
+  open: boolean;
+  onClose(): void;
+  align?: "left" | "right";
+  className?: string;
+  role: "menu" | "dialog";
+  "aria-label": string;
+  children: ReactNode;
+}
+
+const POPOVER_GAP = 4;
+const POPOVER_MARGIN = 8;
+
+/**
+ * Floating menu or dialog rendered in a document.body portal with fixed viewport positioning so scrollable bars
+ * (such as the toolbar's overflow-x: auto) never clip it, and clamped to stay inside the viewport.
+ */
+export function Popover({ anchor, open, onClose, align = "left", className, role, "aria-label": ariaLabel, children }: PopoverProps) {
+  const panel = useRef<HTMLDivElement>(null);
+  useDismiss([anchor, panel], open, onClose);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const trigger = anchor.current;
+      const box = panel.current;
+      if (!trigger || !box) return;
+      const rect = trigger.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = box.offsetWidth;
+      const height = box.offsetHeight;
+      const below = rect.bottom + POPOVER_GAP;
+      const above = rect.top - POPOVER_GAP - height;
+      const showAbove = below + height > vh - POPOVER_MARGIN && above >= POPOVER_MARGIN;
+      const top = showAbove ? above : Math.max(POPOVER_MARGIN, below);
+      const room = showAbove ? rect.top - POPOVER_GAP - POPOVER_MARGIN : vh - top - POPOVER_MARGIN;
+      const desiredLeft = align === "right" ? rect.right - width : rect.left;
+      const left = Math.max(POPOVER_MARGIN, Math.min(desiredLeft, vw - width - POPOVER_MARGIN));
+      box.style.top = `${Math.round(top)}px`;
+      box.style.left = `${Math.round(left)}px`;
+      box.style.maxHeight = `${Math.max(120, Math.round(Math.min(vh * 0.65, room)))}px`;
+    };
+    place();
+    const onScroll = (event: Event) => {
+      if (panel.current && event.target instanceof Node && panel.current.contains(event.target)) return;
+      place();
+    };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open, anchor, align]);
+
+  if (!open) return null;
+  return createPortal(
+    <div ref={panel} className={className ? `bp-popover ${className}` : "bp-popover"} role={role} aria-label={ariaLabel}>
+      {children}
+    </div>,
+    document.body,
+  );
 }
 
 /**

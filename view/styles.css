@@ -71,8 +71,8 @@ button { cursor: pointer; }
 .bp-button.danger { color: var(--bp-danger); }
 
 .bp-popover-anchor { position: relative; }
-.bp-popover { position: absolute; z-index: 30; top: calc(100% + 4px); min-width: 260px; max-width: 420px; max-height: 60vh; overflow: auto; background: var(--bp-panel); border: 1px solid var(--bp-border); border-radius: 8px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.18); padding: 6px; }
-.bp-popover.right { right: 0; }
+.bp-popover { position: fixed; z-index: 30; top: 0; left: 0; min-width: 260px; max-width: min(420px, calc(100vw - 16px)); max-height: 65vh; overflow: auto; background: var(--bp-panel); border: 1px solid var(--bp-border); border-radius: 8px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.18); padding: 6px; }
+.bp-popover.compact { min-width: 170px; }
 .bp-popover h3 { margin: 6px 6px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--bp-muted); }
 .bp-popover .bp-note { margin: 4px 6px; color: var(--bp-muted); font-size: 12px; }
 .bp-menu-item { display: flex; width: 100%; align-items: baseline; gap: 8px; text-align: left; padding: 5px 8px; border: 0; border-radius: 5px; background: none; }

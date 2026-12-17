@@ -4,7 +4,7 @@ import { BOX_SHAPES, type BoxShape } from "../core/model.ts";
 import { folderOf, isBoardFile, nameOf } from "../core/paths.ts";
 import type { AppRecentFile, AppTaskState, GitRefs } from "../mirador/api.ts";
 import type { Tool } from "./board/types.ts";
-import { useDismiss } from "./controls.tsx";
+import { Popover, useDismiss } from "./controls.tsx";
 import type { WorkspaceFiles } from "./fileContents.ts";
 import { isViewableRef, OFF, type DiffStatus } from "./gitDiff.ts";
 
@@ -24,7 +24,6 @@ export function BoardsMenu({ current, recent, workspace, blocked, onOpen }: Boar
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  useDismiss(anchor, open, close);
   const recentFiles = useMemo(() => {
     const files = [...recent].sort((one, other) => other.openedAt - one.openedAt).map(({ file }) => file);
     return current !== undefined && !files.includes(current) ? [current, ...files] : files;
@@ -54,18 +53,16 @@ export function BoardsMenu({ current, recent, workspace, blocked, onOpen }: Boar
       <button type="button" className="bp-button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         Boards ▾
       </button>
-      {open && (
-        <div className="bp-popover" role="menu" aria-label="Boards">
-          {blocked && <p className="bp-note">{blocked}</p>}
-          <h3>Recent</h3>
-          {recentFiles.length === 0 ? <p className="bp-note">No boards opened yet.</p> : recentFiles.map((file) => item(file, "recent"))}
-          <h3>In this workspace</h3>
-          {!workspace.loaded && <p className="bp-note">Looking for boards…</p>}
-          {workspace.loaded && others.length === 0 && <p className="bp-note">No other .board.json files.</p>}
-          {others.map((file) => item(file, "workspace"))}
-          {workspace.truncated && <p className="bp-note">The workspace has more files than were listed.</p>}
-        </div>
-      )}
+      <Popover anchor={anchor} open={open} onClose={close} role="menu" aria-label="Boards">
+        {blocked && <p className="bp-note">{blocked}</p>}
+        <h3>Recent</h3>
+        {recentFiles.length === 0 ? <p className="bp-note">No boards opened yet.</p> : recentFiles.map((file) => item(file, "recent"))}
+        <h3>In this workspace</h3>
+        {!workspace.loaded && <p className="bp-note">Looking for boards…</p>}
+        {workspace.loaded && others.length === 0 && <p className="bp-note">No other .board.json files.</p>}
+        {others.map((file) => item(file, "workspace"))}
+        {workspace.truncated && <p className="bp-note">The workspace has more files than were listed.</p>}
+      </Popover>
     </div>
   );
 }
@@ -89,7 +86,6 @@ export function AskAgent({ selected = 0, onAsk, label = "Ask agent", title = "As
   const anchor = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  useDismiss(anchor, open, close);
   useEffect(() => {
     if (open) input.current?.focus();
   }, [open]);
@@ -98,37 +94,35 @@ export function AskAgent({ selected = 0, onAsk, label = "Ask agent", title = "As
       <button type="button" className={`bp-button${primary ? " primary" : ""}`} aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
         {label}
       </button>
-      {open && (
-        <div className="bp-popover right bp-ask" role="dialog" aria-label="Ask the agent">
-          <input
-            ref={input}
-            aria-label="Question for the agent"
-            placeholder={placeholder ?? (selected > 0 ? `Ask about the ${selected} selected…` : "Ask about this board…")}
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing && question.trim() !== "") {
-                event.preventDefault();
-                onAsk(question.trim());
-                setQuestion("");
-                setOpen(false);
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="bp-button primary"
-            disabled={question.trim() === ""}
-            onClick={() => {
+      <Popover anchor={anchor} open={open} onClose={close} align="right" className="bp-ask" role="dialog" aria-label="Ask the agent">
+        <input
+          ref={input}
+          aria-label="Question for the agent"
+          placeholder={placeholder ?? (selected > 0 ? `Ask about the ${selected} selected…` : "Ask about this board…")}
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && question.trim() !== "") {
+              event.preventDefault();
               onAsk(question.trim());
               setQuestion("");
               setOpen(false);
-            }}
-          >
-            Send
-          </button>
-        </div>
-      )}
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="bp-button primary"
+          disabled={question.trim() === ""}
+          onClick={() => {
+            onAsk(question.trim());
+            setQuestion("");
+            setOpen(false);
+          }}
+        >
+          Send
+        </button>
+      </Popover>
     </div>
   );
 }
@@ -149,7 +143,6 @@ export function ComparePicker({ refs, chosen, onChoose }: ComparePickerProps) {
   const [typed, setTyped] = useState("");
   const anchor = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  useDismiss(anchor, open, close);
   const pick = (ref: string) => {
     setOpen(false);
     setTyped("");
@@ -183,25 +176,23 @@ export function ComparePicker({ refs, chosen, onChoose }: ComparePickerProps) {
       >
         {chosen === OFF ? "Compare ▾" : `Compare: ${chosen} ▾`}
       </button>
-      {open && (
-        <div className="bp-popover bp-compare" role="dialog" aria-label="Compare with">
-          <h3>Compare with</h3>
-          {[...quick, ...typedBefore].map(item)}
-          <form
-            className="bp-compare-ref"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (wanted !== "" && typedProblem === null) pick(wanted);
-            }}
-          >
-            <input autoFocus aria-label="Branch, tag or commit" placeholder="Another ref, e.g. HEAD~1" value={typed} onChange={(event) => setTyped(event.target.value)} />
-            <button type="submit" className="bp-button" disabled={wanted === "" || typedProblem !== null}>
-              Compare
-            </button>
-          </form>
-          {typedProblem && <p className="bp-note">{typedProblem}</p>}
-        </div>
-      )}
+      <Popover anchor={anchor} open={open} onClose={close} className="bp-compare" role="dialog" aria-label="Compare with">
+        <h3>Compare with</h3>
+        {[...quick, ...typedBefore].map(item)}
+        <form
+          className="bp-compare-ref"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (wanted !== "" && typedProblem === null) pick(wanted);
+          }}
+        >
+          <input autoFocus aria-label="Branch, tag or commit" placeholder="Another ref, e.g. HEAD~1" value={typed} onChange={(event) => setTyped(event.target.value)} />
+          <button type="submit" className="bp-button" disabled={wanted === "" || typedProblem !== null}>
+            Compare
+          </button>
+        </form>
+        {typedProblem && <p className="bp-note">{typedProblem}</p>}
+      </Popover>
     </div>
   );
 }
@@ -213,38 +204,35 @@ function ChangesList({ diff, onSelect }: { diff: BoardDiff; onSelect(id: string)
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  useDismiss(anchor, open, close);
   return (
     <div className="bp-popover-anchor" ref={anchor}>
       <button type="button" className="bp-button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         Changes ▾
       </button>
-      {open && (
-        <div className="bp-popover right bp-changes" role="menu" aria-label="Changes">
-          {diff.changes.map((change) => (
-            <button
-              key={`${change.target}:${change.id}`}
-              type="button"
-              role="menuitem"
-              className={`bp-menu-item status-${change.status}`}
-              data-change-id={change.id}
-              disabled={change.status === "removed"}
-              title={change.status === "removed" ? "Removed: it isn't on the board to select" : `Select it: ${change.summary}`}
-              onClick={() => {
-                setOpen(false);
-                onSelect(change.id);
-              }}
-            >
-              <span className="bp-change-mark" aria-hidden="true">
-                {STATUS_MARKS[change.status]}
-              </span>
-              <span className="name">{change.name}</span>
-              <span className="path">{change.status === "modified" ? change.summary : `${change.summary} ${change.target}`}</span>
-            </button>
-          ))}
-          {diff.meta.length > 0 && <p className="bp-note">Board: {diff.meta.join(", ")}</p>}
-        </div>
-      )}
+      <Popover anchor={anchor} open={open} onClose={close} align="right" className="bp-changes" role="menu" aria-label="Changes">
+        {diff.changes.map((change) => (
+          <button
+            key={`${change.target}:${change.id}`}
+            type="button"
+            role="menuitem"
+            className={`bp-menu-item status-${change.status}`}
+            data-change-id={change.id}
+            disabled={change.status === "removed"}
+            title={change.status === "removed" ? "Removed: it isn't on the board to select" : `Select it: ${change.summary}`}
+            onClick={() => {
+              setOpen(false);
+              onSelect(change.id);
+            }}
+          >
+            <span className="bp-change-mark" aria-hidden="true">
+              {STATUS_MARKS[change.status]}
+            </span>
+            <span className="name">{change.name}</span>
+            <span className="path">{change.status === "modified" ? change.summary : `${change.summary} ${change.target}`}</span>
+          </button>
+        ))}
+        {diff.meta.length > 0 && <p className="bp-note">Board: {diff.meta.join(", ")}</p>}
+      </Popover>
     </div>
   );
 }
@@ -358,7 +346,6 @@ export function Toolbar(props: ToolbarProps) {
   const [layoutOpen, setLayoutOpen] = useState(false);
   const layoutAnchor = useRef<HTMLDivElement>(null);
   const closeLayout = useCallback(() => setLayoutOpen(false), []);
-  useDismiss(layoutAnchor, layoutOpen, closeLayout);
   const layout = (direction: "right" | "down", parentId?: string) => {
     setLayoutOpen(false);
     props.onLayout(direction, parentId);
@@ -388,21 +375,19 @@ export function Toolbar(props: ToolbarProps) {
             <button type="button" className="bp-button" aria-haspopup="menu" aria-expanded={layoutOpen} onClick={() => setLayoutOpen(!layoutOpen)}>
               Auto layout ▾
             </button>
-            {layoutOpen && (
-              <div className="bp-popover" role="menu" aria-label="Auto layout">
-                <button type="button" role="menuitem" className="bp-menu-item" onClick={() => layout("right")}>
-                  Left to right
+            <Popover anchor={layoutAnchor} open={layoutOpen} onClose={closeLayout} className="compact" role="menu" aria-label="Auto layout">
+              <button type="button" role="menuitem" className="bp-menu-item" onClick={() => layout("right")}>
+                Left to right
+              </button>
+              <button type="button" role="menuitem" className="bp-menu-item" onClick={() => layout("down")}>
+                Top to bottom
+              </button>
+              {props.layoutTarget && (
+                <button type="button" role="menuitem" className="bp-menu-item" onClick={() => layout("right", props.layoutTarget!.id)}>
+                  Inside “{props.layoutTarget.label || props.layoutTarget.id}”
                 </button>
-                <button type="button" role="menuitem" className="bp-menu-item" onClick={() => layout("down")}>
-                  Top to bottom
-                </button>
-                {props.layoutTarget && (
-                  <button type="button" role="menuitem" className="bp-menu-item" onClick={() => layout("right", props.layoutTarget!.id)}>
-                    Inside “{props.layoutTarget.label || props.layoutTarget.id}”
-                  </button>
-                )}
-              </div>
-            )}
+              )}
+            </Popover>
           </div>
           {(props.onExport || props.onImport) && <span className="sep" />}
           {props.onExport && (

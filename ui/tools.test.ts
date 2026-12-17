@@ -94,11 +94,22 @@ describe(`tools, keys, layout, paste and banners (${BROWSER})`, () => {
     await page.close();
   });
 
-  test("Auto layout lays out the selected container's insides, or the whole board", async () => {
+  test("Auto layout lays out the selected container's insides, or the whole board, without clipping inside the toolbar", async () => {
     await open();
     const header = await at(300, 15);
     await page.mouse.click(header.x, header.y);
-    await page.getByRole("button", { name: "Auto layout ▾" }).click();
+    const trigger = page.getByRole("button", { name: "Auto layout ▾" });
+    await trigger.click();
+    const menu = page.getByRole("menu", { name: "Auto layout" });
+    await menu.waitFor();
+    const toolbar = page.getByRole("toolbar", { name: "Board tools" });
+    const triggerBox = (await trigger.boundingBox())!;
+    const toolbarBox = (await toolbar.boundingBox())!;
+    const menuBox = (await menu.boundingBox())!;
+    expect(menuBox.y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
+    expect(menuBox.y + menuBox.height).toBeGreaterThan(toolbarBox.y + toolbarBox.height + 40);
+    expect(await toolbar.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+
     await page.getByRole("menuitem", { name: "Inside “AWS VPC”" }).click();
     await waitUntil(() => applied().length === 1, "the container is laid out");
     expect(operations()[0]).toEqual({ op: "auto_layout", direction: "right", parentId: "vpc" });
